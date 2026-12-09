@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  Modal,
   DeviceEventEmitter,
   KeyboardAvoidingView,
   Platform,
@@ -36,6 +37,7 @@ export default function PinGate({ children }) {
   const { colors, isDark } = useAppTheme();
 
   const [checking, setChecking] = useState(true);
+  const [unlockedUserId, setUnlockedUserId] = useState(null);
   const [locked, setLocked] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState("");
@@ -53,6 +55,8 @@ export default function PinGate({ children }) {
   const appState = useRef(AppState.currentState);
   const backgrounded = useRef(false);
   const voiceWindowUntil = useRef(0);
+  const imagePickerActive = useRef(false);
+  const imagePickerUntil = useRef(0);
   const backgroundAt = useRef(0);
   const pendingLockTimer = useRef(null);
   const deferredVoiceLock = useRef(false);
@@ -159,57 +163,142 @@ export default function PinGate({ children }) {
         else if (phase === "end") voiceWindowUntil.current = 0;
       }
     );
-    const appSubscription = AppState.addEventListener("change", (nextState) => {
-      const previousState = appState.current;
-      appState.current = nextState;
-      if (nextState === "background") {
-        backgrounded.current = true;
-        backgroundAt.current = Date.now();
-        deferredVoiceLock.current = Date.now() < voiceWindowUntil.current;
-        // A recovery verification must not survive leaving the app.
-        recoveryVerifiedAt.current = 0;
-        recoveryUserId.current = null;
-        setRecoveryStep((step) => step === "new" || step === "confirm" ? "verify" : step);
-        setFirstPin("");
-        setPassword("");
-        if (lockEnabled.current) {
-          if (deferredVoiceLock.current) {
-            if (pendingLockTimer.current) clearTimeout(pendingLockTimer.current);
-            pendingLockTimer.current = setTimeout(() => {
-              pendingLockTimer.current = null;
-              if (appState.current === "background") setLocked(true);
-            }, 900);
-          } else {
-            setLocked(true);
+    const imagePickerSubscription =
+      DeviceEventEmitter.addListener(
+        "taskpilot-image-picker-transition",
+        (phase) => {
+          if (phase === "begin") {
+            imagePickerActive.current = true;
+            imagePickerUntil.current = Date.now() + 120000;
+          }
+
+          if (phase === "end") {
+            imagePickerActive.current = false;
+
+            // Allow the final native activity transition
+            // to complete.
+            imagePickerUntil.current = Math.min(
+              imagePickerUntil.current,
+              Date.now() + 1000
+            );
           }
         }
-        return;
-      }
-      if (nextState === "active" && previousState !== "active" && backgrounded.current) {
-        backgrounded.current = false;
-        if (pendingLockTimer.current) {
-          clearTimeout(pendingLockTimer.current);
-          pendingLockTimer.current = null;
+      );
+    const appSubscription = AppState.addEventListener(
+      "change",
+      (nextState) => {
+        const previousState = appState.current;
+        appState.current = nextState;
+
+        const now = Date.now();
+
+        const pickerTransition =
+          now < imagePickerUntil.current;
+
+        if (nextState === "background") {
+          backgrounded.current = true;
+          backgroundAt.current = now;
+
+          deferredVoiceLock.current =
+            now < voiceWindowUntil.current;
+
+          recoveryVerifiedAt.current = 0;
+          recoveryUserId.current = null;
+
+          setRecoveryStep((step) =>
+            step === "new" || step === "confirm"
+              ? "verify"
+              : step
+          );
+
+          setFirstPin("");
+          setPassword("");
+
+          if (pendingLockTimer.current) {
+            clearTimeout(pendingLockTimer.current);
+            pendingLockTimer.current = null;
+          }
+
+          if (lockEnabled.current) {
+            if (pickerTransition) {
+              pendingLockTimer.current = setTimeout(() => {
+                pendingLockTimer.current = null;
+
+                if (
+                  appState.current !== "active" &&
+                  lockEnabled.current
+                ) {
+                  setLocked(true);
+                }
+              }, Math.max(0, imagePickerUntil.current - now));
+
+              return;
+            }
+
+            if (deferredVoiceLock.current) {
+              pendingLockTimer.current = setTimeout(() => {
+                pendingLockTimer.current = null;
+
+                if (appState.current === "background") {
+                  setLocked(true);
+                }
+              }, 900);
+            } else {
+              setLocked(true);
+            }
+          }
+
+          return;
         }
-        const briefVoiceTransition = deferredVoiceLock.current && Date.now() - backgroundAt.current < 900;
-        deferredVoiceLock.current = false;
-        if (briefVoiceTransition) return;
-        getAppLockEnabled(user.uid)
-          .then((enabled) => {
-            if (!active) return;
-            lockEnabled.current = enabled;
-            setLocked(Boolean(enabled));
-          })
-          .catch((err) => {
-            console.error("App Lock resume error:", err);
-            if (active) { lockEnabled.current = true; setLocked(true); }
-          });
+
+        if (
+          nextState === "active" &&
+          previousState !== "active" &&
+          backgrounded.current
+        ) {
+          backgrounded.current = false;
+
+          if (pendingLockTimer.current) {
+            clearTimeout(pendingLockTimer.current);
+            pendingLockTimer.current = null;
+          }
+
+          const briefVoiceTransition =
+            deferredVoiceLock.current &&
+            now - backgroundAt.current < 900;
+
+          deferredVoiceLock.current = false;
+
+          // Preserve the entire gallery and crop operation.
+          if (pickerTransition || briefVoiceTransition) {
+            return;
+          }
+
+          getAppLockEnabled(user.uid)
+            .then((enabled) => {
+              if (!active) return;
+
+              lockEnabled.current = enabled;
+              setLocked(Boolean(enabled));
+            })
+            .catch((err) => {
+              console.error("App Lock resume error:", err);
+
+              if (active) {
+                lockEnabled.current = true;
+                setLocked(true);
+              }
+            });
+        }
       }
-    });
+    );
     return () => {
       active = false;
       preferenceSubscription.remove();
       voiceSubscription.remove();
+      imagePickerSubscription.remove();
+      imagePickerActive.current = false;
+      imagePickerUntil.current = 0;
       appSubscription.remove();
       if (pendingLockTimer.current) clearTimeout(pendingLockTimer.current);
     };
@@ -264,7 +353,7 @@ export default function PinGate({ children }) {
     if (recoveryBusyRef.current) return;
     const current = auth.currentUser;
     if (!current || current.uid !== user?.uid || !current.email ||
-        !current.providerData?.some((p) => p.providerId === "password")) {
+      !current.providerData?.some((p) => p.providerId === "password")) {
       setRecoveryError("Password recovery is unavailable for this sign-in method.");
       return;
     }
@@ -285,8 +374,8 @@ export default function PinGate({ children }) {
         err.code === "auth/network-request-failed"
           ? "Please check your internet connection and try again."
           : err.code === "auth/too-many-requests"
-          ? "Too many requests. Please wait and try again later."
-          : "We couldn't process the request. Please try again later."
+            ? "Too many requests. Please wait and try again later."
+            : "We couldn't process the request. Please try again later."
       );
     } finally {
       recoveryBusyRef.current = false;
@@ -321,10 +410,10 @@ export default function PinGate({ children }) {
         err.code === "auth/network-request-failed"
           ? "Connect to the internet to verify your account."
           : err.code === "auth/too-many-requests"
-          ? "Too many attempts. Please try again later."
-          : err.code?.startsWith("auth/")
-          ? "Account verification failed. Check your password and try again."
-          : err.message || "Unable to verify your account."
+            ? "Too many attempts. Please try again later."
+            : err.code?.startsWith("auth/")
+              ? "Account verification failed. Check your password and try again."
+              : err.message || "Unable to verify your account."
       );
     } finally {
       recoveryBusyRef.current = false;
@@ -367,8 +456,8 @@ export default function PinGate({ children }) {
         err.code === "auth/network-request-failed"
           ? "Connect to the internet to verify your account."
           : err.code === "auth/user-mismatch" || err.code === "auth/invalid-credential"
-          ? "Please verify using the Google account linked to TaskPilot."
-          : err.message || "Google account verification failed."
+            ? "Please verify using the Google account linked to TaskPilot."
+            : err.message || "Google account verification failed."
       );
     } finally {
       recoveryBusyRef.current = false;
@@ -426,6 +515,14 @@ export default function PinGate({ children }) {
     }
   }
 
+  useEffect(() => {
+    if (!authLoading && !checking && !locked && user?.uid) {
+      setUnlockedUserId(user.uid);
+    } else if (!user?.uid || authLoading) {
+      setUnlockedUserId(null);
+    }
+  }, [authLoading, checking, locked, user?.uid]);
+
   if (authLoading || checking) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -434,114 +531,125 @@ export default function PinGate({ children }) {
     );
   }
 
-  if (user && locked) {
-    const hasPassword = user.providerData?.some((p) => p.providerId === "password");
-    const hasGoogle = user.providerData?.some((p) => p.providerId === "google.com");
-    return (
-      <KeyboardAvoidingView
-        style={[styles.full, { backgroundColor: colors.background }]}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+  const showLock = Boolean(user && locked);
+  const keepNavigator = !showLock || unlockedUserId === user?.uid;
+  const hasPassword = user?.providerData?.some((p) => p.providerId === "password");
+  const hasGoogle = user?.providerData?.some((p) => p.providerId === "google.com");
+
+  return (
+    <View style={[styles.full, { backgroundColor: colors.background }]}>
+      <View
+        style={[styles.full, showLock && { opacity: 0 }]}
+        pointerEvents={showLock ? "none" : "auto"}
+        importantForAccessibility={showLock ? "no-hide-descendants" : "auto"}
+        accessibilityElementsHidden={showLock}
       >
-        <ScrollView
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
+        {keepNavigator ? children : null}
+      </View>
+      <Modal visible={showLock} animationType="none" onRequestClose={() => { }}>
+        <KeyboardAvoidingView
+          style={[styles.full, { backgroundColor: colors.background }]}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          {recoveryStep === "idle" ? (
-            <View style={styles.content}>
-              <Text style={[styles.title, { color: headingColor }]}>TaskPilot Locked</Text>
-              <Text style={[styles.subtitle, { color: mutedColor }]}>Enter your PIN to continue</Text>
-              <PinKeypad onComplete={handlePin} disabled={verifying || secondsRemaining > 0} />
-              {!!error && <Text style={[styles.error, { color: errorColor }]}>{error}</Text>}
-              {secondsRemaining > 0 && (
-                <Text style={[styles.subtitle, { color: mutedColor }]}>Try again in {secondsRemaining}s</Text>
-              )}
-              {verifying && <ActivityIndicator color={colors.primary} style={{ marginTop: 12 }} />}
-              <Pressable onPress={beginRecovery} disabled={verifying} style={styles.linkButton}>
-                <Text style={[styles.linkText, { color: colors.primary }]}>Forgot PIN?</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.recoveryContent}>
-              <Text style={[styles.title, { color: headingColor }]}>Reset your PIN</Text>
-              <Text style={[styles.recoveryDescription, { color: mutedColor }]}>
-                {recoveryStep === "verify"
-                  ? "Verify your TaskPilot account before choosing a new PIN."
-                  : recoveryStep === "new"
-                  ? "Enter a new 4-digit PIN."
-                  : "Enter the same PIN again to confirm."}
-              </Text>
-              {recoveryStep === "verify" ? (
-                <View style={styles.verifyBox}>
-                  {hasPassword && (
-                    <>
-                      <TextInput
-                        style={[styles.passwordInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
-                        placeholder="TaskPilot account password"
-                        placeholderTextColor={mutedColor}
-                        secureTextEntry
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        value={password}
-                        onChangeText={setPassword}
-                        editable={!recoveryBusy}
-                      />
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {recoveryStep === "idle" ? (
+              <View style={styles.content}>
+                <Text style={[styles.title, { color: headingColor }]}>TaskPilot Locked</Text>
+                <Text style={[styles.subtitle, { color: mutedColor }]}>Enter your PIN to continue</Text>
+                <PinKeypad onComplete={handlePin} disabled={verifying || secondsRemaining > 0} />
+                {!!error && <Text style={[styles.error, { color: errorColor }]}>{error}</Text>}
+                {secondsRemaining > 0 && (
+                  <Text style={[styles.subtitle, { color: mutedColor }]}>Try again in {secondsRemaining}s</Text>
+                )}
+                {verifying && <ActivityIndicator color={colors.primary} style={{ marginTop: 12 }} />}
+                <Pressable onPress={beginRecovery} disabled={verifying} style={styles.linkButton}>
+                  <Text style={[styles.linkText, { color: colors.primary }]}>Forgot PIN?</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.recoveryContent}>
+                <Text style={[styles.title, { color: headingColor }]}>Reset your PIN</Text>
+                <Text style={[styles.recoveryDescription, { color: mutedColor }]}>
+                  {recoveryStep === "verify"
+                    ? "Verify your TaskPilot account before choosing a new PIN."
+                    : recoveryStep === "new"
+                      ? "Enter a new 4-digit PIN."
+                      : "Enter the same PIN again to confirm."}
+                </Text>
+                {recoveryStep === "verify" ? (
+                  <View style={styles.verifyBox}>
+                    {hasPassword && (
+                      <>
+                        <TextInput
+                          style={[styles.passwordInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+                          placeholder="TaskPilot account password"
+                          placeholderTextColor={mutedColor}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          value={password}
+                          onChangeText={setPassword}
+                          editable={!recoveryBusy}
+                        />
+                        <Pressable
+                          style={[styles.actionButton, { backgroundColor: colors.primary }, recoveryBusy && styles.disabled]}
+                          disabled={recoveryBusy}
+                          onPress={verifyPassword}
+                        >
+                          <Text style={styles.actionText}>Verify with password</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={handleForgotAccountPassword}
+                          disabled={recoveryBusy}
+                          accessibilityRole="button"
+                          style={styles.passwordResetLink}
+                        >
+                          <Text style={[styles.linkText, { color: colors.primary }]}>
+                            Forgot TaskPilot account password?
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                    {hasGoogle && (
                       <Pressable
                         style={[styles.actionButton, { backgroundColor: colors.primary }, recoveryBusy && styles.disabled]}
                         disabled={recoveryBusy}
-                        onPress={verifyPassword}
+                        onPress={verifyGoogle}
                       >
-                        <Text style={styles.actionText}>Verify with password</Text>
+                        <Text style={styles.actionText}>Verify with Google</Text>
                       </Pressable>
-                      <Pressable
-                        onPress={handleForgotAccountPassword}
-                        disabled={recoveryBusy}
-                        accessibilityRole="button"
-                        style={styles.passwordResetLink}
-                      >
-                        <Text style={[styles.linkText, { color: colors.primary }]}>
-                          Forgot TaskPilot account password?
-                        </Text>
-                      </Pressable>
-                    </>
-                  )}
-                  {hasGoogle && (
-                    <Pressable
-                      style={[styles.actionButton, { backgroundColor: colors.primary }, recoveryBusy && styles.disabled]}
-                      disabled={recoveryBusy}
-                      onPress={verifyGoogle}
-                    >
-                      <Text style={styles.actionText}>Verify with Google</Text>
-                    </Pressable>
-                  )}
-                  {!hasPassword && !hasGoogle && (
-                    <Text style={{ color: mutedColor, textAlign: "center" }}>
-                      No supported sign-in method was found for this account.
-                    </Text>
-                  )}
-                </View>
-              ) : (
-                <PinKeypad
-                  key={`${recoveryStep}-${keypadVersion}`}
-                  title={recoveryStep === "new" ? "New PIN" : "Confirm PIN"}
-                  pinLength={4}
-                  onComplete={recoveryStep === "new" ? handleNewPin : handleConfirmPin}
-                  disabled={recoveryBusy}
-                />
-              )}
-              {!!recoveryError && <Text style={[styles.error, { color: errorColor }]}>{recoveryError}</Text>}
-              {recoveryBusy && <ActivityIndicator color={colors.primary} style={{ marginTop: 14 }} />}
-              <Pressable onPress={resetRecovery} disabled={recoveryBusy} style={styles.linkButton}>
-                <Text style={[styles.linkText, { color: colors.primary }]}>Cancel and return to PIN</Text>
-              </Pressable>
-            </View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    );
-  }
-
-  return children;
+                    )}
+                    {!hasPassword && !hasGoogle && (
+                      <Text style={{ color: mutedColor, textAlign: "center" }}>
+                        No supported sign-in method was found for this account.
+                      </Text>
+                    )}
+                  </View>
+                ) : (
+                  <PinKeypad
+                    key={`${recoveryStep}-${keypadVersion}`}
+                    title={recoveryStep === "new" ? "New PIN" : "Confirm PIN"}
+                    pinLength={4}
+                    onComplete={recoveryStep === "new" ? handleNewPin : handleConfirmPin}
+                    disabled={recoveryBusy}
+                  />
+                )}
+                {!!recoveryError && <Text style={[styles.error, { color: errorColor }]}>{recoveryError}</Text>}
+                {recoveryBusy && <ActivityIndicator color={colors.primary} style={{ marginTop: 14 }} />}
+                <Pressable onPress={resetRecovery} disabled={recoveryBusy} style={styles.linkButton}>
+                  <Text style={[styles.linkText, { color: colors.primary }]}>Cancel and return to PIN</Text>
+                </Pressable>
+              </View>
+            )}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({

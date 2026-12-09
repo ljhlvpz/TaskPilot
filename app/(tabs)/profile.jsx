@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import {
   View,
   Text,
@@ -158,6 +159,7 @@ export default function Profile() {
             "Profile loading error:",
             error
           );
+          if (isActive) setProfile(null);
         } finally {
           if (isActive) {
             setLoadingProfile(false);
@@ -254,9 +256,11 @@ export default function Profile() {
 
         <View style={styles.profileCard}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {initial}
-            </Text>
+            {profile?.profilePicture ? (
+              <Image source={{ uri: profile.profilePicture }} style={styles.avatarImage} contentFit="cover" />
+            ) : (
+              <Text style={styles.avatarText}>{initial}</Text>
+            )}
           </View>
 
           <View style={styles.profileInfo}>
@@ -449,14 +453,17 @@ const makeStyles = (colors) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 32,
+    overflow: "hidden",
     backgroundColor: colors.primary,
   },
 
+  avatarImage: { width: "100%", height: "100%" },
+
   avatarText: {
-    fontSize: 26,
-    fontWeight: "800",
-    color: "#FFFFFF",
-  },
+  fontSize: 26,
+  fontWeight: "800",
+  color: colors.onPrimary,
+},
 
   profileInfo: {
     flex: 1,

@@ -87,7 +87,7 @@ function AnimatedTab({
   const backgroundColor = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [
-      "rgba(168,203,160,0)",
+      `${palette.activeBackground}00`,
       palette.activeBackground,
     ],
   });
@@ -225,7 +225,7 @@ function AddTaskButton({ width, palette }) {
 // =============================================
 
 function CustomTabBar({ state, navigation }) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
 
@@ -260,24 +260,14 @@ function CustomTabBar({ state, navigation }) {
   }, []);
 
   const palette = {
-    background: colors.background,
-
-    barBackground: isDark
-      ? "#202E23"
-      : "#2C2C2C",
-
-    activeBackground: "#A8CBA0",
-    activeIcon: "#1B3A1A",
-    activeText: "#1B3A1A",
-
-    inactiveIcon: isDark
-      ? "#B4C8B6"
-      : "#D0D0D0",
-
-    border: isDark
-      ? "#3E5743"
-      : "transparent",
-  };
+  background: colors.background,
+  barBackground: colors.tabBackground,
+  activeBackground: colors.tabActiveBackground,
+  activeIcon: colors.tabActiveText,
+  activeText: colors.tabActiveText,
+  inactiveIcon: colors.tabInactive,
+  border: colors.tabBorder,
+};
 
   const availableWidth = Math.max(
     250,

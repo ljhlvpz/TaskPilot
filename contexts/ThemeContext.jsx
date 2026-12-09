@@ -1,41 +1,103 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
 import { useColorScheme, StatusBar } from "react-native";
+
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Colors, DarkColors } from "../constants/colors";
+
+import {
+  DEFAULT_ACCENT,
+  normalizeAccent,
+  createThemeColors,
+} from "../constants/colors";
 
 const STORAGE_KEY = "@taskpilot/themePreference";
+const ACCENT_STORAGE_KEY = "@taskpilot/accentColor";
+
 const ThemeContext = createContext(null);
 
 export function ThemeProvider({ children }) {
   const systemScheme = useColorScheme();
-  const [themePreference, setThemePreference] = useState("system");
-  const [themeLoading, setThemeLoading] = useState(true);
+
+  const [themePreference, setThemePreference] =
+    useState("system");
+
+  const [accentColor, setAccentColor] =
+    useState(DEFAULT_ACCENT);
+
+  const [themeLoading, setThemeLoading] =
+    useState(true);
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+
+    async function loadPreferences() {
       try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (mounted && ["light", "dark", "system"].includes(saved)) {
-          setThemePreference(saved);
+        const saved = await AsyncStorage.multiGet([
+          STORAGE_KEY,
+          ACCENT_STORAGE_KEY,
+        ]);
+
+        if (!mounted) return;
+
+        const savedTheme = saved[0][1];
+        const savedAccent = normalizeAccent(saved[1][1]);
+
+        if (
+          ["light", "dark", "system"].includes(savedTheme)
+        ) {
+          setThemePreference(savedTheme);
+        }
+
+        if (savedAccent) {
+          setAccentColor(savedAccent);
         }
       } catch (error) {
-        console.warn("Could not load theme preference:", error);
+        console.warn(
+          "Could not load theme preferences:",
+          error
+        );
       } finally {
-        if (mounted) setThemeLoading(false);
+        if (mounted) {
+          setThemeLoading(false);
+        }
       }
-    })();
-    return () => { mounted = false; };
+    }
+
+    loadPreferences();
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  const isDark = themePreference === "dark" ||
-    (themePreference === "system" && systemScheme === "dark");
-  const colors = isDark ? DarkColors : Colors;
+  const isDark =
+    themePreference === "dark" ||
+    (
+      themePreference === "system" &&
+      systemScheme === "dark"
+    );
+
+  const colors = useMemo(
+    () => createThemeColors(isDark, accentColor),
+    [isDark, accentColor]
+  );
 
   async function changeTheme(next) {
-    if (!["light", "dark", "system"].includes(next)) return;
+    if (!["light", "dark", "system"].includes(next)) {
+      return;
+    }
+
     const previous = themePreference;
+
     setThemePreference(next);
+
     try {
       await AsyncStorage.setItem(STORAGE_KEY, next);
     } catch (error) {
@@ -44,13 +106,73 @@ export function ThemeProvider({ children }) {
     }
   }
 
-  const value = useMemo(() => ({ themePreference, themeLoading, isDark, colors, changeTheme }),
-    [themePreference, themeLoading, isDark, colors]);
-  return <ThemeContext.Provider value={value}><StatusBar barStyle={isDark ? "light-content" : "dark-content"} />{children}</ThemeContext.Provider>;
+  async function changeAccent(next) {
+    const normalized = normalizeAccent(next);
+
+    if (!normalized) {
+      throw new Error("Invalid HEX color.");
+    }
+
+    const previous = accentColor;
+
+    setAccentColor(normalized);
+
+    try {
+      await AsyncStorage.setItem(
+        ACCENT_STORAGE_KEY,
+        normalized
+      );
+    } catch (error) {
+      setAccentColor(previous);
+      throw error;
+    }
+  }
+
+  async function resetAccent() {
+    await changeAccent(DEFAULT_ACCENT);
+  }
+
+  const value = useMemo(
+    () => ({
+      themePreference,
+      themeLoading,
+      isDark,
+      colors,
+      accentColor,
+      changeTheme,
+      changeAccent,
+      resetAccent,
+    }),
+    [
+      themePreference,
+      themeLoading,
+      isDark,
+      colors,
+      accentColor,
+    ]
+  );
+
+  return (
+    <ThemeContext.Provider value={value}>
+      <StatusBar
+        barStyle={
+          isDark ? "light-content" : "dark-content"
+        }
+      />
+
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 export function useAppTheme() {
   const context = useContext(ThemeContext);
-  if (!context) throw new Error("useAppTheme must be used inside ThemeProvider");
+
+  if (!context) {
+    throw new Error(
+      "useAppTheme must be used inside ThemeProvider"
+    );
+  }
+
   return context;
 }

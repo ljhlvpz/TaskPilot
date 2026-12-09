@@ -660,7 +660,11 @@ export default function Dashboard() {
               style={styles.emptyButton}
               onPress={navigateToCreateTask}
             >
-              <Ionicons name="add" size={20} color="#FFFFFF" />
+              <Ionicons
+                name="add"
+                size={20}
+                color={colors.onPrimary}
+              />
 
               <Text style={styles.emptyButtonText}>Create Task</Text>
             </TouchableOpacity>
