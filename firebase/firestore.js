@@ -85,6 +85,7 @@ const newTask = {
   userId: uid,
   title: taskData.title.trim(),
   description: taskData.description?.trim() || "",
+  image: taskData.image || null,
   category: taskData.category || "Personal",
   priority: taskData.priority || "medium",
 

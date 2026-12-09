@@ -1,3 +1,4 @@
+import TaskPhotoAttachment from "../components/TaskPhotoAttachment";
 import React, { useMemo } from "react";
 import { useAppTheme } from "../contexts/ThemeContext";
 import {
@@ -74,13 +75,15 @@ const PRIORITIES = [
 ];
 
 export default function CreateTask() {
-  const { colors } = useAppTheme();
-  const styles = React.useMemo(() => make_styles(colors), [colors]);
+    const { colors } = useAppTheme();
+    const styles = React.useMemo(() => make_styles(colors), [colors]);
 
     const router = useRouter();
 
     const [title, setTitle] = useState("");
     const [description, setDescription] = useState("");
+    const [image, setImage] = useState(null);
+    const [photoBusy, setPhotoBusy] = useState(false);
     const [category, setCategory] = useState("Personal");
     const [priority, setPriority] = useState("medium");
     const [importance, setImportance] = useState(5);
@@ -226,6 +229,9 @@ export default function CreateTask() {
     };
 
     const handleSaveTask = async () => {
+        if (photoBusy || saving || animationPhase !== "idle") {
+            return;
+        }
         const cleanTitle = title.trim();
         const currentUser = auth.currentUser;
 
@@ -248,6 +254,7 @@ export default function CreateTask() {
         const taskData = {
             title: cleanTitle,
             description,
+            image,
             category,
             priority,
             importance,
@@ -436,6 +443,13 @@ export default function CreateTask() {
                             maxLength={500}
                         />
                     </View>
+
+                    <TaskPhotoAttachment
+                        image={image}
+                        onChange={setImage}
+                        onBusyChange={setPhotoBusy}
+                        disabled={saving || animationPhase !== "idle"}
+                    />
 
                     <Text style={styles.label}>Category</Text>
 
@@ -761,7 +775,11 @@ export default function CreateTask() {
                             saving && styles.saveButtonDisabled,
                         ]}
                         onPress={handleSaveTask}
-                        disabled={saving || animationPhase !== "idle"}
+                        disabled={
+                            saving ||
+                            photoBusy ||
+                            animationPhase !== "idle"
+                        }
                         activeOpacity={0.8}
                     >
                         {saving ? (

@@ -1,3 +1,4 @@
+import TaskPhotoAttachment from "../../components/TaskPhotoAttachment";
 import React from "react";
 import { useAppTheme } from "../../contexts/ThemeContext";
 import { useCallback, useState } from "react";
@@ -580,6 +581,10 @@ export default function TaskDetails() {
               "No description was added to this task."}
           </Text>
         </View>
+        <TaskPhotoAttachment
+          image={task.image}
+          readOnly
+        />
 
         <TouchableOpacity
           style={[
