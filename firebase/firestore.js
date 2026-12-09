@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore";
 
 import { db } from "./firebaseConfig";
+import { isValidPhotoAttachment } from "../services/photoAttachmentService";
 
 
 export const getTaskById = async (taskId) => {
@@ -177,9 +178,17 @@ export const deleteTask = async (taskId) => {
 };
 
 // Create a new note
+
 export const createNote = async (uid, noteData) => {
   if (!uid) {
     throw new Error("User ID is required.");
+  }
+
+  if (
+    noteData.image != null &&
+    !isValidPhotoAttachment(noteData.image)
+  ) {
+    throw new Error("Invalid note photo.");
   }
 
   const notesRef = collection(db, "notes");
@@ -188,14 +197,19 @@ export const createNote = async (uid, noteData) => {
     userId: uid,
     title: noteData.title?.trim() || "Untitled Note",
     content: noteData.content?.trim() || "",
+    image: noteData.image || null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
-  const noteDocument = await addDoc(notesRef, newNote);
+  const noteDocument = await addDoc(
+    notesRef,
+    newNote
+  );
 
   return noteDocument.id;
 };
+
 
 
 // Listen to the logged-in user's notes
@@ -233,9 +247,17 @@ export const subscribeToUserNotes = (uid, onNotesChanged, onError) => {
 
 
 // Update an existing note
+
 export const updateNote = async (noteId, updates) => {
   if (!noteId) {
     throw new Error("Note ID is required.");
+  }
+
+  if (
+    updates.image != null &&
+    !isValidPhotoAttachment(updates.image)
+  ) {
+    throw new Error("Invalid note photo.");
   }
 
   const noteRef = doc(db, "notes", noteId);
@@ -245,6 +267,7 @@ export const updateNote = async (noteId, updates) => {
     updatedAt: serverTimestamp(),
   });
 };
+
 
 
 // Delete a note
