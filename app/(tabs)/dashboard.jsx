@@ -22,7 +22,13 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as Notifications from "expo-notifications";
-import { capturePresentedNotifications, markInboxRead, readNotificationInbox, saveReceivedNotification } from "../../services/notificationInbox";
+import {
+  capturePresentedNotifications,
+  markInboxRead,
+  readNotificationInbox,
+  saveReceivedNotification,
+  clearNotificationInbox,
+} from "../../services/notificationInbox";
 import { syncTaskNotifications } from "../../services/notificationService";
 
 import ScreenContainer from "../../components/ScreenContainer";
@@ -123,6 +129,8 @@ export default function Dashboard() {
   const [currentDate, setCurrentDate] = useState(() => new Date());
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [notificationLoading, setNotificationLoading] = useState(false);
+  const [clearingNotifications, setClearingNotifications] =
+    useState(false);
   const [inboxReminders, setInboxReminders] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -364,6 +372,76 @@ export default function Dashboard() {
     setUnreadCount(items.filter((item) => !item.read).length);
   };
 
+  const handleClearNotifications = () => {
+    if (
+      clearingNotifications ||
+      notificationLoading
+    ) {
+      return;
+    }
+
+    const uid = auth.currentUser?.uid;
+
+    if (!uid || inboxReminders.length === 0) {
+      return;
+    }
+
+    Alert.alert(
+      "Clear All Notifications?",
+      "This will remove your received notifications. Your tasks and future scheduled reminders will not be affected.",
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Clear All",
+          style: "destructive",
+          onPress: async () => {
+            if (auth.currentUser?.uid !== uid) {
+              return;
+            }
+
+            setClearingNotifications(true);
+
+            try {
+              await clearNotificationInbox(uid);
+
+              const items =
+                await readNotificationInbox(uid);
+
+              if (auth.currentUser?.uid !== uid) {
+                return;
+              }
+
+              setInboxReminders(items);
+
+              setUnreadCount(
+                items.filter(
+                  (item) => !item.read
+                ).length
+              );
+            } catch (error) {
+              console.warn(
+                "Could not clear notifications:",
+                error
+              );
+
+              Alert.alert(
+                "Unable to Clear",
+                "Could not clear your notifications. Please try again."
+              );
+            } finally {
+              setClearingNotifications(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+
+
   const showNotificationInfo = () => {
     setNotificationOpen(true);
     loadNotifications();
@@ -492,40 +570,281 @@ export default function Dashboard() {
           </View>
         </View>
 
-        <Modal visible={notificationOpen} transparent animationType="slide"
-          onRequestClose={() => setNotificationOpen(false)}>
+
+        <Modal
+          visible={notificationOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() =>
+            setNotificationOpen(false)
+          }
+        >
           <View style={notificationStyles.overlay}>
             <View style={notificationStyles.sheet}>
+
+              {/* Notification Header */}
+
               <View style={notificationStyles.header}>
-                <Text style={notificationStyles.heading}>TaskPilot Notifications 🔔</Text>
-                <TouchableOpacity onPress={() => setNotificationOpen(false)} accessibilityLabel="Close notifications">
-                  <Ionicons name="close" size={25} color={colors.text} />
+                <View style={{ flex: 1 }}>
+                  <Text style={notificationStyles.heading}>
+                    Notifications
+                  </Text>
+
+                  <Text
+                    style={notificationStyles.headerSubtitle}
+                  >
+                    {inboxReminders.filter(
+                      (item) => !item.read
+                    ).length} unread notifications
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  onPress={() =>
+                    setNotificationOpen(false)
+                  }
+                  accessibilityLabel="Close notifications"
+                  style={notificationStyles.closeButton}
+                >
+                  <Ionicons
+                    name="close"
+                    size={24}
+                    color={colors.text}
+                  />
                 </TouchableOpacity>
               </View>
-              <Text style={notificationStyles.help}>Received task reminders and daily summaries saved on this device. Future scheduled reminders are not shown.</Text>
-              <TouchableOpacity onPress={markAllNotificationsRead} accessibilityLabel="Mark all notifications as read">
-                <Text style={notificationStyles.section}>Mark all as read</Text>
-              </TouchableOpacity>
-              {notificationLoading ? <ActivityIndicator color={colors.primary} /> : (
-                <ScrollView style={notificationStyles.list}>
-                  <Text style={notificationStyles.section}>Inbox ({inboxReminders.length}) · Unread ({inboxReminders.filter((n) => !n.read).length})</Text>
-                  {inboxReminders.length === 0 && <Text style={notificationStyles.empty}>No received task reminders yet. Future reminders will appear after delivery.</Text>}
+
+              <Text style={notificationStyles.help}>
+                Your received task reminders and daily
+                summaries.
+              </Text>
+
+              {/* Notification Actions */}
+
+              <View style={notificationStyles.actionRow}>
+                <TouchableOpacity
+                  disabled={
+                    notificationLoading ||
+                    clearingNotifications ||
+                    !inboxReminders.some(
+                      (item) => !item.read
+                    )
+                  }
+                  onPress={markAllNotificationsRead}
+                  style={[
+                    notificationStyles.actionButton,
+                    {
+                      opacity: inboxReminders.some(
+                        (item) => !item.read
+                      ) ? 1 : 0.45,
+                    },
+                  ]}
+                  accessibilityLabel="Mark all notifications as read"
+                >
+                  <Ionicons
+                    name="checkmark-done-outline"
+                    size={19}
+                    color={colors.primary}
+                  />
+
+                  <Text
+                    style={notificationStyles.actionText}
+                  >
+                    Mark all as read
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  disabled={
+                    notificationLoading ||
+                    clearingNotifications ||
+                    inboxReminders.length === 0
+                  }
+                  onPress={handleClearNotifications}
+                  accessibilityLabel="Clear all notifications"
+                  style={[
+                    notificationStyles.clearButton,
+                    {
+                      opacity:
+                        inboxReminders.length === 0
+                          ? 0.45
+                          : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="trash-outline"
+                    size={18}
+                    color={colors.error}
+                  />
+
+                  <Text
+                    style={notificationStyles.clearText}
+                  >
+                    Clear All
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Notification List */}
+
+              {notificationLoading ||
+                clearingNotifications ? (
+                <ActivityIndicator
+                  color={colors.primary}
+                  style={{ marginVertical: 30 }}
+                />
+              ) : (
+                <ScrollView
+                  style={notificationStyles.list}
+                  showsVerticalScrollIndicator={false}
+                >
+                  <Text style={notificationStyles.section}>
+                    Inbox ({inboxReminders.length})
+                  </Text>
+
+                  {/* Empty State */}
+
+                  {inboxReminders.length === 0 && (
+                    <View
+                      style={notificationStyles.emptyContainer}
+                    >
+                      <View
+                        style={notificationStyles.emptyIcon}
+                      >
+                        <Ionicons
+                          name="notifications-off-outline"
+                          size={34}
+                          color={colors.primary}
+                        />
+                      </View>
+
+                      <Text
+                        style={notificationStyles.emptyTitle}
+                      >
+                        You're all caught up!
+                      </Text>
+
+                      <Text
+                        style={notificationStyles.empty}
+                      >
+                        No notifications to display.
+                        Future reminders will appear here.
+                      </Text>
+                    </View>
+                  )}
+
+                  {/* Received Notifications */}
+
                   {inboxReminders.map((item) => (
-                    <TouchableOpacity key={item.id} style={notificationStyles.item}
-                      onPress={() => openReminderTask(item)}>
-                      <Text style={notificationStyles.itemTitle}>{!item.read ? "●  " : ""}{item.title}</Text>
-                      <Text style={notificationStyles.itemBody}>{item.body}</Text>
-                      <Text style={notificationStyles.itemBody}>{new Date(item.receivedAt).toLocaleString()}</Text>
+                    <TouchableOpacity
+                      key={item.id}
+                      activeOpacity={0.75}
+                      onPress={() =>
+                        openReminderTask(item)
+                      }
+                      accessibilityLabel={
+                        `${item.read ? "Read" : "Unread"} notification: ${item.title}`
+                      }
+                      style={[
+                        notificationStyles.item,
+                        !item.read &&
+                        notificationStyles.unreadItem,
+                      ]}
+                    >
+                      <View
+                        style={notificationStyles.itemRow}
+                      >
+                        {/* Notification Icon */}
+
+                        <View
+                          style={notificationStyles.itemIcon}
+                        >
+                          <Ionicons
+                            name={
+                              item.type === "daily-summary"
+                                ? "calendar-outline"
+                                : "alarm-outline"
+                            }
+                            size={21}
+                            color={colors.primary}
+                          />
+                        </View>
+
+                        {/* Notification Content */}
+
+                        <View
+                          style={notificationStyles.itemContent}
+                        >
+                          <Text
+                            style={[
+                              notificationStyles.itemTitle,
+                              !item.read &&
+                              notificationStyles.unreadTitle,
+                            ]}
+                          >
+                            {item.title}
+                          </Text>
+
+                          <Text
+                            style={[
+                              notificationStyles.itemBody,
+                              !item.read &&
+                              notificationStyles.unreadBody,
+                            ]}
+                          >
+                            {item.body}
+                          </Text>
+
+                          <Text
+                            style={notificationStyles.itemTime}
+                          >
+                            {new Date(
+                              item.receivedAt
+                            ).toLocaleString()}
+                          </Text>
+                        </View>
+
+                        {/* Unread Indicator */}
+
+                        {!item.read && (
+                          <View
+                            style={notificationStyles.unreadDot}
+                          />
+                        )}
+                      </View>
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
               )}
-              <TouchableOpacity style={notificationStyles.refresh} onPress={loadNotifications}>
-                <Text style={notificationStyles.refreshText}>Refresh inbox</Text>
+
+              {/* Refresh Button */}
+
+              <TouchableOpacity
+                disabled={
+                  notificationLoading ||
+                  clearingNotifications
+                }
+                style={notificationStyles.refresh}
+                onPress={loadNotifications}
+              >
+                <Ionicons
+                  name="refresh-outline"
+                  size={19}
+                  color={colors.onPrimary}
+                />
+
+                <Text
+                  style={notificationStyles.refreshText}
+                >
+                  Refresh Inbox
+                </Text>
               </TouchableOpacity>
+
             </View>
           </View>
         </Modal>
+
 
         <View style={styles.progressCard}>
           <View style={styles.progressHeader}>
@@ -1393,18 +1712,230 @@ const make_styles = (colors) => StyleSheet.create({
     color: colors.secondaryText,
   },
 });
-const make_notificationStyles = (colors) => StyleSheet.create({
-  overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
-  sheet: { backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: "80%", minHeight: 340 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  heading: { fontSize: 20, fontWeight: "800", color: colors.text },
-  help: { color: colors.secondaryText, marginTop: 8, marginBottom: 12 },
-  list: { flexGrow: 0 },
-  section: { color: colors.primary, fontWeight: "800", marginTop: 14, marginBottom: 8 },
-  empty: { color: colors.secondaryText, paddingVertical: 12 },
-  item: { padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 12, marginBottom: 8 },
-  itemTitle: { fontWeight: "700", color: colors.text },
-  itemBody: { marginTop: 4, color: colors.secondaryText },
-  refresh: { marginTop: 12, backgroundColor: colors.primary, borderRadius: 12, padding: 13, alignItems: "center" },
-  refreshText: { color: "#FFFFFF", fontWeight: "700" },
-});
+
+const make_notificationStyles = (colors) =>
+  StyleSheet.create({
+    overlay: {
+      flex: 1,
+      justifyContent: "flex-end",
+      backgroundColor: "rgba(0,0,0,0.45)",
+    },
+
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: 20,
+      paddingBottom: 28,
+      maxHeight: "85%",
+      minHeight: 340,
+    },
+
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+    },
+
+    heading: {
+      fontSize: 23,
+      fontWeight: "800",
+      color: colors.text,
+    },
+
+    headerSubtitle: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      marginTop: 4,
+    },
+
+    closeButton: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.background,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    help: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.secondaryText,
+      marginTop: 12,
+      marginBottom: 14,
+    },
+
+    actionRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      paddingBottom: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+
+    actionButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingVertical: 8,
+    },
+
+    actionText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.primary,
+    },
+
+    clearButton: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.error,
+    },
+
+    clearText: {
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.error,
+    },
+
+    list: {
+      flexGrow: 0,
+      flexShrink: 1,
+    },
+
+    section: {
+      fontSize: 13,
+      color: colors.secondaryText,
+      fontWeight: "700",
+      marginTop: 16,
+      marginBottom: 10,
+    },
+
+    item: {
+      padding: 13,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 14,
+      marginBottom: 10,
+    },
+
+    unreadItem: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+
+    itemRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 11,
+    },
+
+    itemIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      backgroundColor: colors.background,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    itemContent: {
+      flex: 1,
+    },
+
+    itemTitle: {
+      fontSize: 13,
+      fontWeight: "400",
+      color: colors.text,
+      lineHeight: 19,
+    },
+
+    unreadTitle: {
+      fontWeight: "800",
+    },
+
+    itemBody: {
+      fontSize: 12,
+      fontWeight: "400",
+      color: colors.secondaryText,
+      marginTop: 5,
+      lineHeight: 18,
+    },
+
+    unreadBody: {
+      fontWeight: "600",
+      color: colors.text,
+    },
+
+    itemTime: {
+      fontSize: 10,
+      color: colors.secondaryText,
+      marginTop: 8,
+    },
+
+    unreadDot: {
+      width: 9,
+      height: 9,
+      borderRadius: 5,
+      backgroundColor: colors.primary,
+      marginTop: 5,
+    },
+
+    emptyContainer: {
+      alignItems: "center",
+      paddingVertical: 28,
+      paddingHorizontal: 16,
+    },
+
+    emptyIcon: {
+      width: 70,
+      height: 70,
+      borderRadius: 35,
+      backgroundColor: colors.primaryLight,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 14,
+    },
+
+    emptyTitle: {
+      fontSize: 17,
+      fontWeight: "800",
+      color: colors.text,
+    },
+
+    empty: {
+      fontSize: 12,
+      color: colors.secondaryText,
+      textAlign: "center",
+      lineHeight: 19,
+      marginTop: 7,
+    },
+
+    refresh: {
+      marginTop: 14,
+      backgroundColor: colors.primary,
+      borderRadius: 12,
+      padding: 13,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+    },
+
+    refreshText: {
+      color: colors.onPrimary,
+      fontWeight: "700",
+      fontSize: 13,
+    },
+  });
+
