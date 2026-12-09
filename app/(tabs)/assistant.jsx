@@ -33,7 +33,9 @@ import {
 } from "../../services/taskService";
 
 import { predictTaskPriority } from "../../services/priorityService";
-
+import {
+    normalizeAssistantCommand,
+} from "../../services/assistantLanguageService";
 import {
     ExpoSpeechRecognitionModule,
     useSpeechRecognitionEvent,
@@ -680,7 +682,7 @@ const parseMoveTaskCommand = (message) => {
     };
 };
 export default function AssistantScreen() {
-    
+
 
     const { colors } = useAppTheme();
     const styles = React.useMemo(() => make_styles(colors), [colors]);
@@ -730,7 +732,7 @@ export default function AssistantScreen() {
             }
             // Start is handled asynchronously by native recognition events.
             await ExpoSpeechRecognitionModule.start({
-                lang: "en-US",
+                lang: voiceLanguage,
                 interimResults: true,
                 continuous: false,
             });
@@ -762,6 +764,7 @@ export default function AssistantScreen() {
         useState(true);
 
     const [isListening, setIsListening] = useState(false);
+    const [voiceLanguage, setVoiceLanguage] = useState("en-US");
 
     const [messages, setMessages] =
         useState(INITIAL_MESSAGES);
@@ -1058,9 +1061,12 @@ export default function AssistantScreen() {
     }, []);
 
     const sendMessage = async (customMessage) => {
-        const cleanMessage = (
+        const originalMessage = (
             customMessage ?? input
         ).trim();
+
+        const cleanMessage =
+            normalizeAssistantCommand(originalMessage);
 
         if (!cleanMessage || isTyping) {
             return;
@@ -1069,7 +1075,7 @@ export default function AssistantScreen() {
         const userMessage = {
             id: createMessageId(),
             role: "user",
-            text: cleanMessage,
+            text: originalMessage,
         };
 
         setMessages((currentMessages) => [
@@ -2165,6 +2171,55 @@ export default function AssistantScreen() {
                     </View>
                 )}
                 <View style={styles.inputSection}>
+
+                    <View style={styles.languageRow}>
+                        <Ionicons
+                            name="language-outline"
+                            size={19}
+                            color={colors.primary}
+                        />
+
+                        {[
+                            { label: "English", value: "en-US" },
+                            { label: "Tagalog / Taglish", value: "fil-PH" },
+                        ].map((language) => {
+                            const selected =
+                                voiceLanguage === language.value;
+
+                            return (
+                                <TouchableOpacity
+                                    key={language.value}
+                                    disabled={isListening || isTyping}
+                                    onPress={() => {
+                                        if (
+                                            voiceBusyRef.current ||
+                                            voiceActiveRef.current
+                                        ) {
+                                            return;
+                                        }
+
+                                        setVoiceLanguage(language.value);
+                                    }}
+                                    style={[
+                                        styles.languageButton,
+                                        selected &&
+                                        styles.languageButtonSelected,
+                                    ]}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.languageButtonText,
+                                            selected &&
+                                            styles.languageButtonTextSelected,
+                                        ]}
+                                    >
+                                        {language.label}
+                                    </Text>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+
                     <View style={styles.inputContainer}>
                         <TouchableOpacity
                             style={[
@@ -2192,7 +2247,11 @@ export default function AssistantScreen() {
                         <TextInput
                             value={input}
                             onChangeText={setInput}
-                            placeholder="Ask TaskPilot AI..."
+                            placeholder={
+                                voiceLanguage === "fil-PH"
+                                    ? "Magtanong sa TaskPilot AI..."
+                                    : "Ask TaskPilot AI..."
+                            }
                             placeholderTextColor={
                                 colors.secondaryText
                             }
@@ -2239,6 +2298,36 @@ export default function AssistantScreen() {
 }
 
 const make_styles = (colors) => StyleSheet.create({
+    languageRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        marginBottom: 10,
+    },
+
+    languageButton: {
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface,
+    },
+
+    languageButtonSelected: {
+        backgroundColor: colors.primary,
+        borderColor: colors.primary,
+    },
+
+    languageButtonText: {
+        fontSize: 12,
+        fontWeight: "600",
+        color: colors.secondaryText,
+    },
+
+    languageButtonTextSelected: {
+        color: colors.onPrimary || "#FFFFFF",
+    },
     confirmationContainer: {
         paddingHorizontal: 16,
         paddingVertical: 10,
