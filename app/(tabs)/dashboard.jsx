@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from "react";
-
+import { isTaskOverdue } from "../../utils/taskDeadline";
 import { useFocusEffect } from "@react-navigation/native";
 import {
   View,
@@ -133,7 +133,13 @@ export default function Dashboard() {
     useState(false);
   const [inboxReminders, setInboxReminders] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setCurrentDate(new Date());
+    }, 15000);
 
+    return () => clearInterval(interval);
+  }, []);
   useFocusEffect(
     useCallback(() => {
       setCurrentDate(new Date());
@@ -265,13 +271,10 @@ export default function Dashboard() {
   }, [todayTasks]);
 
   const overdueTasks = useMemo(() => {
-    return tasks.filter(
-      (task) =>
-        !task.completed &&
-        task.dueDate &&
-        task.dueDate < today
+    return tasks.filter((task) =>
+      isTaskOverdue(task, currentDate)
     );
-  }, [tasks, today]);
+  }, [tasks, currentDate]);
   const sortTime = (value) => {
     if (!value) return 9999;
     const normalized = String(value).replace(/\u202f|\u00a0/g, " ").trim();
@@ -494,7 +497,23 @@ export default function Dashboard() {
   };
 
   const navigateToTasks = () => {
-    router.push("/(tabs)/tasks");
+    router.push({
+      pathname: "/(tabs)/tasks",
+      params: {
+        filter: "All",
+        requestId: String(Date.now()),
+      },
+    });
+  };
+
+  const navigateToOverdueTasks = () => {
+    router.push({
+      pathname: "/(tabs)/tasks",
+      params: {
+        filter: "Overdue",
+        requestId: String(Date.now()),
+      },
+    });
   };
 
   const navigateToAssistant = () => {
@@ -898,7 +917,9 @@ export default function Dashboard() {
           <TouchableOpacity
             style={styles.overdueCard}
             activeOpacity={0.75}
-            onPress={navigateToTasks}
+            onPress={navigateToOverdueTasks}
+            accessibilityRole="button"
+            accessibilityLabel="View overdue tasks"
           >
             <View style={styles.overdueIcon}>
               <Ionicons

@@ -13,7 +13,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import {
+  useRouter,
+  useLocalSearchParams,
+} from "expo-router";
+
+import { useFocusEffect } from "@react-navigation/native";
+
+import { isTaskOverdue } from "../../utils/taskDeadline";
 import { onAuthStateChanged } from "firebase/auth";
 import { registerTaskListener } from "../../services/taskListenerRegistry";
 
@@ -30,13 +37,23 @@ import {
   fetchTaskById,
 } from "../../services/taskService";
 
-const FILTERS = ["All", "Active", "Completed"];
+const FILTERS = [
+  "All",
+  "Active",
+  "Completed",
+  "Overdue",
+];
 
 export default function Tasks() {
   const { colors } = useAppTheme();
   const styles = React.useMemo(() => make_styles(colors), [colors]);
 
   const router = useRouter();
+
+  const {
+    filter: requestedFilter,
+    requestId,
+  } = useLocalSearchParams();
   const [tasks, setTasks] = useState([]);
   const [searchText, setSearchText] = useState("");
   const [selectedFilter, setSelectedFilter] = useState("All");
@@ -47,9 +64,35 @@ export default function Tasks() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkProgress, setBulkProgress] = useState("");
+  const [currentDate, setCurrentDate] =
+    useState(() => new Date());
+
+  useFocusEffect(
+    React.useCallback(() => {
+      setCurrentDate(new Date());
+
+      const interval = setInterval(() => {
+        setCurrentDate(new Date());
+      }, 15000);
+
+      return () => clearInterval(interval);
+    }, [])
+  );
 
   useEffect(() => {
-    let unsubscribeTasks = () => {};
+    if (!FILTERS.includes(requestedFilter)) {
+      return;
+    }
+
+    setSelectedFilter(requestedFilter);
+    setSearchText("");
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setCurrentDate(new Date());
+  }, [requestedFilter, requestId]);
+
+  useEffect(() => {
+    let unsubscribeTasks = () => { };
     let generation = 0;
     let mounted = true;
 
@@ -57,7 +100,7 @@ export default function Tasks() {
       generation += 1;
       const currentGeneration = generation;
       unsubscribeTasks();
-      unsubscribeTasks = () => {};
+      unsubscribeTasks = () => { };
 
       setSelectionMode(false);
       setSelectedIds([]);
@@ -97,23 +140,45 @@ export default function Tasks() {
   }, []);
 
   const filteredTasks = useMemo(() => {
-    const cleanSearch = searchText.trim().toLowerCase();
+    const cleanSearch =
+      searchText.trim().toLowerCase();
 
     return tasks.filter((task) => {
       const matchesSearch =
         !cleanSearch ||
-        task.title?.toLowerCase().includes(cleanSearch) ||
-        task.description?.toLowerCase().includes(cleanSearch) ||
-        task.category?.toLowerCase().includes(cleanSearch);
+        task.title
+          ?.toLowerCase()
+          .includes(cleanSearch) ||
+        task.description
+          ?.toLowerCase()
+          .includes(cleanSearch) ||
+        task.category
+          ?.toLowerCase()
+          .includes(cleanSearch);
 
       const matchesFilter =
         selectedFilter === "All" ||
-        (selectedFilter === "Active" && !task.completed) ||
-        (selectedFilter === "Completed" && task.completed);
+        (
+          selectedFilter === "Active" &&
+          !task.completed
+        ) ||
+        (
+          selectedFilter === "Completed" &&
+          task.completed
+        ) ||
+        (
+          selectedFilter === "Overdue" &&
+          isTaskOverdue(task, currentDate)
+        );
 
       return matchesSearch && matchesFilter;
     });
-  }, [tasks, searchText, selectedFilter]);
+  }, [
+    tasks,
+    searchText,
+    selectedFilter,
+    currentDate,
+  ]);
 
   // Selection follows the visible search/filter results, not hidden tasks.
   const visibleIds = filteredTasks.map((task) => String(task.id));
@@ -282,6 +347,7 @@ export default function Tasks() {
     return (
       <TaskCard
         task={item}
+        overdue={isTaskOverdue(item, currentDate)}
         updating={updatingTaskId === item.id}
         selectionMode={selectionMode}
         selected={selectedIds.includes(String(item.id))}
@@ -292,9 +358,9 @@ export default function Tasks() {
           selectionMode
             ? toggleSelected(item.id)
             : router.push({
-                pathname: "/task/[id]",
-                params: { id: item.id },
-              })
+              pathname: "/task/[id]",
+              params: { id: item.id },
+            })
         }
       />
     );
@@ -393,7 +459,12 @@ export default function Tasks() {
                   styles.filterButton,
                   selected && styles.filterButtonSelected,
                 ]}
-                onPress={() => setSelectedFilter(filter)}
+                disabled={bulkBusy}
+                onPress={() => {
+                  setSelectedFilter(filter);
+                  setSelectedIds([]);
+                  setSelectionMode(false);
+                }}
                 activeOpacity={0.75}
               >
                 <Text
@@ -517,7 +588,17 @@ function SummaryItem({ icon, value, label }) {
   );
 }
 
-function TaskCard({ task, updating, onToggle, onOpen, selectionMode, selected, onSelect, disabled }) {
+function TaskCard({
+  task,
+  overdue,
+  updating,
+  onToggle,
+  onOpen,
+  selectionMode,
+  selected,
+  onSelect,
+  disabled,
+}) {
   const { colors } = useAppTheme();
   const styles = React.useMemo(() => make_styles(colors), [colors]);
 
@@ -581,7 +662,35 @@ function TaskCard({ task, updating, onToggle, onOpen, selectionMode, selected, o
             {task.description}
           </Text>
         ) : null}
+        {overdue && (
+          <View style={styles.overdueIndicator}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={15}
+              color={colors.error || "#EF4444"}
+            />
 
+            <Text style={styles.overdueLabel}>
+              Overdue
+            </Text>
+          </View>
+        )}
+
+        {!!task.dueDate && (
+          <Text
+            style={[
+              styles.taskDeadline,
+              overdue && {
+                color: colors.error || "#EF4444",
+              },
+            ]}
+          >
+            Due: {task.dueDate}
+            {task.dueTime
+              ? ` · ${task.dueTime}`
+              : ""}
+          </Text>
+        )}
         <View style={styles.taskMetaRow}>
           <View style={styles.categoryContainer}>
             <Ionicons
@@ -639,6 +748,30 @@ function TaskEmptyState({
 
   const isFiltering =
     searchText.trim().length > 0 || selectedFilter !== "All";
+    if (
+  selectedFilter === "Overdue" &&
+  !searchText.trim()
+) {
+  return (
+    <View style={styles.emptyContainer}>
+      <View style={styles.emptyIconContainer}>
+        <Ionicons
+          name="checkmark-done-circle-outline"
+          size={42}
+          color={colors.primary}
+        />
+      </View>
+
+      <Text style={styles.emptyTitle}>
+        No overdue tasks!
+      </Text>
+
+      <Text style={styles.emptyDescription}>
+        You're all caught up. Keep up the good work!
+      </Text>
+    </View>
+  );
+}
 
   if (hasTasks && isFiltering) {
     return (
@@ -696,6 +829,24 @@ function getCategoryIcon(category) {
 }
 
 const make_styles = (colors) => StyleSheet.create({
+  overdueIndicator: {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 5,
+  marginTop: 7,
+},
+
+overdueLabel: {
+  fontSize: 12,
+  fontWeight: "700",
+  color: colors.error || "#EF4444",
+},
+
+taskDeadline: {
+  fontSize: 11,
+  marginTop: 5,
+  color: colors.secondaryText,
+},
   bulkHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   bulkModeButton: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 7 },
   bulkModeText: { fontSize: 13, fontWeight: "700", color: colors.primary },
@@ -793,13 +944,17 @@ const make_styles = (colors) => StyleSheet.create({
 
   filterRow: {
     flexDirection: "row",
-    gap: 9,
+    gap: 6,
     marginVertical: 15,
   },
 
   filterButton: {
-    paddingHorizontal: 17,
-    paddingVertical: 9,
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 3,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 30,
@@ -818,7 +973,7 @@ const make_styles = (colors) => StyleSheet.create({
   },
 
   filterTextSelected: {
-    color: "#FFFFFF",
+    color: colors.onPrimary || "#FFFFFF",
   },
 
   listContent: {
