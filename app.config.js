@@ -1,13 +1,16 @@
 
-const fs = require("fs");
-
 module.exports = ({ config }) => {
-  const widgetPlugin = "./plugins/withTaskPilotWidget";
+  const widgetPlugin = "./plugins/withTaskPilotWidget.cjs";
 
-  const plugins = (config.plugins || []).filter(
-    (plugin) =>
-      (Array.isArray(plugin) ? plugin[0] : plugin) !== widgetPlugin
-  );
+  const plugins = (config.plugins || []).filter((plugin) => {
+    const name = Array.isArray(plugin) ? plugin[0] : plugin;
+
+    return (
+      name !== "./plugins/withTaskPilotWidget" &&
+      name !== "./plugins/withTaskPilotWidget.js" &&
+      name !== "./plugins/withTaskPilotWidget.cjs"
+    );
+  });
 
   return {
     ...config,
@@ -16,9 +19,7 @@ module.exports = ({ config }) => {
       ...config.android,
       googleServicesFile:
         process.env.GOOGLE_SERVICES_JSON ||
-        (fs.existsSync("./google-services.json")
-          ? "./google-services.json"
-          : "./android/app/google-services.json"),
+        "./google-services.json",
     },
 
     plugins: [

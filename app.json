@@ -58,7 +58,7 @@
           "defaultChannel": "task-reminders"
         }
       ],
-      "./plugins/withTaskPilotWidget"
+      "./plugins/withTaskPilotWidget.cjs"
     ],
     "extra": {
       "router": {},
