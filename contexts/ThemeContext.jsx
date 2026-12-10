@@ -7,9 +7,15 @@ import React, {
   useState,
 } from "react";
 
-import { useColorScheme, StatusBar } from "react-native";
+import {
+  useColorScheme,
+  StatusBar,
+  Platform,
+  NativeModules,
+} from "react-native";
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import AsyncStorage from
+  "@react-native-async-storage/async-storage";
 
 import {
   DEFAULT_ACCENT,
@@ -17,40 +23,100 @@ import {
   createThemeColors,
 } from "../constants/colors";
 
-const STORAGE_KEY = "@taskpilot/themePreference";
-const ACCENT_STORAGE_KEY = "@taskpilot/accentColor";
+const STORAGE_KEY =
+  "@taskpilot/themePreference";
+
+const ACCENT_STORAGE_KEY =
+  "@taskpilot/accentColor";
 
 const ThemeContext = createContext(null);
+
+// =============================================
+// WIDGET THEME SYNCHRONIZATION
+// =============================================
+
+async function syncWidgetTheme(colors) {
+  if (Platform.OS !== "android") {
+    return;
+  }
+
+  const widgetModule =
+    NativeModules.TaskPilotWidget;
+
+  // Prevent crashes when running an older
+  // development build without the native module.
+
+  if (
+    !widgetModule ||
+    typeof widgetModule.updateTheme !== "function"
+  ) {
+    return;
+  }
+
+  try {
+    await widgetModule.updateTheme({
+      background: colors.surface,
+      title: colors.text,
+      subtitle: colors.secondaryText,
+      primary: colors.primary,
+      onPrimary:
+        colors.onPrimary || "#FFFFFF",
+    });
+  } catch (error) {
+    console.warn(
+      "Unable to synchronize widget theme:",
+      error
+    );
+  }
+}
+
+// =============================================
+// THEME PROVIDER
+// =============================================
 
 export function ThemeProvider({ children }) {
   const systemScheme = useColorScheme();
 
-  const [themePreference, setThemePreference] =
-    useState("system");
+  const [
+    themePreference,
+    setThemePreference,
+  ] = useState("system");
 
-  const [accentColor, setAccentColor] =
-    useState(DEFAULT_ACCENT);
+  const [
+    accentColor,
+    setAccentColor,
+  ] = useState(DEFAULT_ACCENT);
 
-  const [themeLoading, setThemeLoading] =
-    useState(true);
+  const [
+    themeLoading,
+    setThemeLoading,
+  ] = useState(true);
+
+  // ===========================================
+  // LOAD SAVED PREFERENCES
+  // ===========================================
 
   useEffect(() => {
     let mounted = true;
 
     async function loadPreferences() {
       try {
-        const saved = await AsyncStorage.multiGet([
-          STORAGE_KEY,
-          ACCENT_STORAGE_KEY,
-        ]);
+        const saved =
+          await AsyncStorage.multiGet([
+            STORAGE_KEY,
+            ACCENT_STORAGE_KEY,
+          ]);
 
         if (!mounted) return;
 
         const savedTheme = saved[0][1];
-        const savedAccent = normalizeAccent(saved[1][1]);
+
+        const savedAccent =
+          normalizeAccent(saved[1][1]);
 
         if (
-          ["light", "dark", "system"].includes(savedTheme)
+          ["light", "dark", "system"]
+            .includes(savedTheme)
         ) {
           setThemePreference(savedTheme);
         }
@@ -77,6 +143,10 @@ export function ThemeProvider({ children }) {
     };
   }, []);
 
+  // ===========================================
+  // GENERATE THEME COLORS
+  // ===========================================
+
   const isDark =
     themePreference === "dark" ||
     (
@@ -85,12 +155,34 @@ export function ThemeProvider({ children }) {
     );
 
   const colors = useMemo(
-    () => createThemeColors(isDark, accentColor),
+    () =>
+      createThemeColors(
+        isDark,
+        accentColor
+      ),
+
     [isDark, accentColor]
   );
 
+  // ===========================================
+  // AUTOMATIC WIDGET COLOR UPDATE
+  // ===========================================
+
+  useEffect(() => {
+    if (themeLoading) return;
+
+    syncWidgetTheme(colors);
+  }, [colors, themeLoading]);
+
+  // ===========================================
+  // CHANGE LIGHT / DARK MODE
+  // ===========================================
+
   async function changeTheme(next) {
-    if (!["light", "dark", "system"].includes(next)) {
+    if (
+      !["light", "dark", "system"]
+        .includes(next)
+    ) {
       return;
     }
 
@@ -99,12 +191,19 @@ export function ThemeProvider({ children }) {
     setThemePreference(next);
 
     try {
-      await AsyncStorage.setItem(STORAGE_KEY, next);
+      await AsyncStorage.setItem(
+        STORAGE_KEY,
+        next
+      );
     } catch (error) {
       setThemePreference(previous);
       throw error;
     }
   }
+
+  // ===========================================
+  // CHANGE CUSTOM ACCENT COLOR
+  // ===========================================
 
   async function changeAccent(next) {
     const normalized = normalizeAccent(next);
@@ -128,9 +227,17 @@ export function ThemeProvider({ children }) {
     }
   }
 
+  // ===========================================
+  // RESET DEFAULT ACCENT
+  // ===========================================
+
   async function resetAccent() {
     await changeAccent(DEFAULT_ACCENT);
   }
+
+  // ===========================================
+  // CONTEXT VALUE
+  // ===========================================
 
   const value = useMemo(
     () => ({
@@ -143,6 +250,7 @@ export function ThemeProvider({ children }) {
       changeAccent,
       resetAccent,
     }),
+
     [
       themePreference,
       themeLoading,
@@ -156,7 +264,9 @@ export function ThemeProvider({ children }) {
     <ThemeContext.Provider value={value}>
       <StatusBar
         barStyle={
-          isDark ? "light-content" : "dark-content"
+          isDark
+            ? "light-content"
+            : "dark-content"
         }
       />
 
@@ -164,6 +274,10 @@ export function ThemeProvider({ children }) {
     </ThemeContext.Provider>
   );
 }
+
+// =============================================
+// THEME HOOK
+// =============================================
 
 export function useAppTheme() {
   const context = useContext(ThemeContext);

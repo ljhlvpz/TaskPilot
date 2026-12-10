@@ -65,7 +65,7 @@ export default function PinGate({ children }) {
   const recoveryBusyRef = useRef(false);
 
   const secondsRemaining = Math.max(0, Math.ceil((blockedUntil - now) / 1000));
-  const headingColor = isDark ? colors.text : "#1B3A1A";
+  const headingColor = colors.text;
   const mutedColor = colors.secondaryText;
   const errorColor = isDark ? "#FF8C85" : "#B42318";
 
@@ -600,7 +600,7 @@ export default function PinGate({ children }) {
                           disabled={recoveryBusy}
                           onPress={verifyPassword}
                         >
-                          <Text style={styles.actionText}>Verify with password</Text>
+                          <Text style={[styles.actionText, { color: colors.onPrimary || "#FFFFFF" }]}>Verify with password</Text>
                         </Pressable>
                         <Pressable
                           onPress={handleForgotAccountPassword}

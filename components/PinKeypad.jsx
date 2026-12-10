@@ -20,22 +20,34 @@ export default function PinKeypad({
   const { colors, isDark } = useAppTheme();
   const [pin, setPin] = useState("");
 
+  // =============================================
+  // DYNAMIC THEME COLORS
+  // =============================================
+
   const palette = {
-    title: isDark ? "#E8F2E5" : "#1B3A1A",
-    subtitle: isDark ? "#A8BDA9" : "#667765",
+    title: colors.text,
+    subtitle: colors.secondaryText,
 
-    lockBackground: isDark ? "#304C36" : "#A8CBA0",
-    lockIcon: isDark ? "#C8E5BF" : "#1B3A1A",
+    lockBackground: colors.primaryLight,
+    lockIcon: colors.primary,
 
-    keyBackground: isDark ? "#263C2D" : "#FFFFFF",
-    keyBorder: isDark ? "#49664F" : "#DFE8DB",
-    keyText: isDark ? "#E5F2DF" : "#1B3A1A",
+    keyBackground: isDark
+      ? colors.primaryLight
+      : colors.surface,
 
-    pressedBackground: isDark ? "#456B4A" : "#A8CBA0",
+    keyBorder: colors.border,
+    keyText: colors.primary,
 
-    emptyDot: isDark ? "#A8CBA0" : "#1B3A1A",
-    filledDot: isDark ? "#B8DDB0" : "#1B3A1A",
+    pressedBackground: colors.primary,
+    pressedText: colors.onPrimary || "#FFFFFF",
+
+    emptyDot: colors.primary,
+    filledDot: colors.primary,
   };
+
+  // =============================================
+  // PIN INPUT
+  // =============================================
 
   const handleNumber = (number) => {
     if (disabled || pin.length >= pinLength) return;
@@ -64,6 +76,8 @@ export default function PinKeypad({
 
   return (
     <View style={styles.container}>
+
+      {/* LOCK ICON */}
       <View
         style={[
           styles.lockCircle,
@@ -79,6 +93,7 @@ export default function PinKeypad({
         />
       </View>
 
+      {/* TITLE */}
       <Text
         style={[
           styles.title,
@@ -88,6 +103,7 @@ export default function PinKeypad({
         {title}
       </Text>
 
+      {/* SUBTITLE */}
       {!!subtitle && (
         <Text
           style={[
@@ -99,6 +115,7 @@ export default function PinKeypad({
         </Text>
       )}
 
+      {/* PIN INDICATORS */}
       <View style={styles.dots}>
         {Array.from({ length: pinLength }).map(
           (_, index) => {
@@ -122,6 +139,7 @@ export default function PinKeypad({
         )}
       </View>
 
+      {/* NUMERIC KEYPAD */}
       <View style={styles.keypad}>
         {keys.map((key, index) => (
           <View
@@ -148,27 +166,37 @@ export default function PinKeypad({
                     backgroundColor: pressed
                       ? palette.pressedBackground
                       : palette.keyBackground,
-                    borderColor: palette.keyBorder,
+
+                    borderColor: pressed
+                      ? colors.primary
+                      : palette.keyBorder,
+
                     opacity: disabled ? 0.55 : 1,
                   },
                 ]}
               >
-                {key === "delete" ? (
-                  <Ionicons
-                    name="backspace-outline"
-                    size={25}
-                    color={palette.keyText}
-                  />
-                ) : (
-                  <Text
-                    style={[
-                      styles.keyText,
-                      { color: palette.keyText },
-                    ]}
-                  >
-                    {key}
-                  </Text>
-                )}
+                {({ pressed }) => {
+                  const foregroundColor = pressed
+                    ? palette.pressedText
+                    : palette.keyText;
+
+                  return key === "delete" ? (
+                    <Ionicons
+                      name="backspace-outline"
+                      size={25}
+                      color={foregroundColor}
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.keyText,
+                        { color: foregroundColor },
+                      ]}
+                    >
+                      {key}
+                    </Text>
+                  );
+                }}
               </Pressable>
             )}
           </View>

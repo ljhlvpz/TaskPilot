@@ -7,6 +7,8 @@ import {
     useState,
 } from "react";
 import {
+    Animated,
+    Easing,
     ActivityIndicator,
     Alert,
     DeviceEventEmitter,
@@ -24,6 +26,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Theme } from "../../constants/theme";
 import { scheduleTaskReminder, cancelTaskReminder } from "../../services/notificationService";
 import { useAuth } from "../../hooks/useAuth";
+import { Image } from "expo-image";
+
+import {
+    pickPhotoAttachment,
+    isValidPhotoAttachment,
+} from "../../services/photoAttachmentService";
 import {
     addUserTask,
     changeTaskCompletion,
@@ -765,6 +773,22 @@ export default function AssistantScreen() {
 
     const [isListening, setIsListening] = useState(false);
     const [voiceLanguage, setVoiceLanguage] = useState("en-US");
+    const [composerCollapsed, setComposerCollapsed] =
+        useState(false);
+
+    const composerAnimation = useRef(
+        new Animated.Value(0)
+    ).current;
+
+    const composerCollapsedRef = useRef(false);
+    const [attachedPhoto, setAttachedPhoto] = useState(null);
+    const [photoLoading, setPhotoLoading] = useState(false);
+
+    const photoBusyRef = useRef(false);
+    const sendingRef = useRef(false);
+    const currentUidRef = useRef(user?.uid);
+
+    currentUidRef.current = user?.uid;
 
     const [messages, setMessages] =
         useState(INITIAL_MESSAGES);
@@ -1060,6 +1084,138 @@ export default function AssistantScreen() {
         };
     }, []);
 
+    const animateComposer = (collapsed) => {
+        if (composerCollapsedRef.current === collapsed) {
+            return;
+        }
+
+        composerCollapsedRef.current = collapsed;
+        setComposerCollapsed(collapsed);
+
+        composerAnimation.stopAnimation();
+
+        Animated.timing(composerAnimation, {
+            toValue: collapsed ? 1 : 0,
+            duration: 250,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: false,
+        }).start();
+    };
+
+    const collapseComposer = () => {
+        animateComposer(true);
+    };
+
+    const expandComposer = () => {
+        animateComposer(false);
+    };
+
+    const composerToolsWidth =
+        composerAnimation.interpolate({
+            inputRange: [0, 1],
+            outputRange: [142, 0],
+        });
+
+    const composerToolsTranslate =
+        composerAnimation.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, -142],
+        });
+
+    const composerToolsOpacity =
+        composerAnimation.interpolate({
+            inputRange: [0, 0.7, 1],
+            outputRange: [1, 0.3, 0],
+        });
+
+    const composerChevronWidth =
+        composerAnimation.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, 34],
+        });
+
+    const composerChevronOpacity =
+        composerAnimation.interpolate({
+            inputRange: [0, 0.4, 1],
+            outputRange: [0, 0, 1],
+        });
+
+    useEffect(() => {
+        const subscription = Keyboard.addListener("keyboardDidHide", () => {
+            composerCollapsedRef.current = false;
+            setComposerCollapsed(false);
+            composerAnimation.stopAnimation();
+            Animated.timing(composerAnimation, {
+                toValue: 0,
+                duration: 250,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: false,
+            }).start();
+        });
+        return () => {
+            subscription.remove();
+            composerAnimation.stopAnimation();
+        };
+    }, [composerAnimation]);
+
+    const handlePickAssistantPhoto = async (source) => {
+        if (
+            photoBusyRef.current ||
+            sendingRef.current ||
+            isTyping ||
+            isListening ||
+            voiceBusyRef.current ||
+            voiceActiveRef.current ||
+            !user?.uid
+        ) {
+            return;
+        }
+
+        const pickerUid = user.uid;
+
+        photoBusyRef.current = true;
+        setPhotoLoading(true);
+
+        Keyboard.dismiss();
+
+        try {
+            const photo = await pickPhotoAttachment(source);
+
+            if (
+                photo &&
+                isValidPhotoAttachment(photo) &&
+                currentUidRef.current === pickerUid
+            ) {
+                setAttachedPhoto(photo);
+            }
+        } catch (error) {
+            Alert.alert(
+                voiceLanguage === "fil-PH"
+                    ? "Hindi maidagdag ang larawan"
+                    : "Unable to attach photo",
+                error.message || "Please try again."
+            );
+        } finally {
+            photoBusyRef.current = false;
+            setPhotoLoading(false);
+        }
+    };
+
+    const handleRemoveAssistantPhoto = () => {
+        if (photoBusyRef.current || isTyping) return;
+
+        setAttachedPhoto(null);
+    };
+
+    useEffect(() => {
+        setAttachedPhoto(null);
+        setPendingTask(null);
+        setPendingEdit(null);
+        setPendingDeletion(null);
+        setPendingCompletion(null);
+        setMessages(INITIAL_MESSAGES);
+        setInput("");
+    }, [user?.uid]);
     const sendMessage = async (customMessage) => {
         const originalMessage = (
             customMessage ?? input
@@ -1068,15 +1224,76 @@ export default function AssistantScreen() {
         const cleanMessage =
             normalizeAssistantCommand(originalMessage);
 
-        if (!cleanMessage || isTyping) {
+        if (
+            !cleanMessage ||
+            isTyping ||
+            photoBusyRef.current ||
+            sendingRef.current ||
+            voiceBusyRef.current ||
+            voiceActiveRef.current ||
+            !user?.uid
+        ) {
             return;
         }
+
+        if (
+            pendingTask ||
+            pendingCompletion ||
+            pendingEdit ||
+            pendingDeletion
+        ) {
+            Alert.alert(
+                voiceLanguage === "fil-PH"
+                    ? "May nakabinbing kumpirmasyon"
+                    : "Pending confirmation",
+                voiceLanguage === "fil-PH"
+                    ? "Kumpirmahin o kanselahin muna ang kasalukuyang task."
+                    : "Confirm or cancel the current action first."
+            );
+            return;
+        }
+
+        const commandPhoto =
+            customMessage == null ? attachedPhoto : null;
+
+        if (commandPhoto) {
+            const photoTask = parseCreateTaskCommand(cleanMessage);
+
+            if (!photoTask) {
+                Alert.alert(
+                    "Photo reminder",
+                    voiceLanguage === "fil-PH"
+                        ? "Sabihin kung anong task ang gusto mong gawin gamit ang larawan."
+                        : "Enter a task or reminder command for this photo."
+                );
+                return;
+            }
+
+            if (!photoTask.dueDate || !photoTask.dueTime) {
+                Alert.alert(
+                    "Photo reminder",
+                    voiceLanguage === "fil-PH"
+                        ? "Pakilagay ang petsa at oras ng reminder."
+                        : "Please include the reminder date and time."
+                );
+                return;
+            }
+        }
+
+        const commandUid = user.uid;
+
+        sendingRef.current = true;
 
         const userMessage = {
             id: createMessageId(),
             role: "user",
             text: originalMessage,
+            image: commandPhoto,
         };
+
+        if (commandPhoto) {
+            setAttachedPhoto(null);
+        }
 
         setMessages((currentMessages) => [
             ...currentMessages,
@@ -1090,6 +1307,13 @@ export default function AssistantScreen() {
         await new Promise((resolve) => {
             setTimeout(resolve, 500);
         });
+
+        sendingRef.current = false;
+
+        if (currentUidRef.current !== commandUid) {
+            setIsTyping(false);
+            return;
+        }
 
         const parsedEdit =
             parsePriorityEditCommand(cleanMessage) ||
@@ -1370,7 +1594,12 @@ export default function AssistantScreen() {
         }
 
         if (parsedTask) {
-            setPendingTask(parsedTask);
+            const taskWithPhoto = {
+                ...parsedTask,
+                image: commandPhoto || null,
+            };
+
+            setPendingTask(taskWithPhoto);
 
             const assistantMessage = {
                 id: createMessageId(),
@@ -1428,7 +1657,13 @@ export default function AssistantScreen() {
                 : createdResult?.id;
             if (createdId) {
                 try {
-                    await scheduleTaskReminder(user.uid, createdId, pendingTask);
+                    const { image, ...reminderTask } = pendingTask;
+
+                    await scheduleTaskReminder(
+                        user.uid,
+                        createdId,
+                        reminderTask
+                    );
                 } catch (reminderError) {
                     console.warn("Assistant reminder scheduling failed:", reminderError);
                 }
@@ -1731,6 +1966,17 @@ export default function AssistantScreen() {
     };
 
     const resetConversation = () => {
+        if (
+            isTyping ||
+            photoBusyRef.current ||
+            sendingRef.current ||
+            voiceBusyRef.current ||
+            voiceActiveRef.current
+        ) {
+            return;
+        }
+
+        setAttachedPhoto(null);
         setMessages(INITIAL_MESSAGES);
         setInput("");
         setIsTyping(false);
@@ -1786,6 +2032,13 @@ export default function AssistantScreen() {
                     >
                         {item.text}
                     </Text>
+                    {isValidPhotoAttachment(item.image) && (
+                        <Image
+                            source={{ uri: item.image }}
+                            style={styles.chatPhoto}
+                            contentFit="cover"
+                        />
+                    )}
                 </View>
             </View>
         );
@@ -1827,7 +2080,8 @@ export default function AssistantScreen() {
         >
             <KeyboardAvoidingView
                 style={styles.container}
-                behavior={Platform.OS === "ios" ? "padding" : "height"}
+                enabled={Platform.OS === "ios"}
+                behavior={Platform.OS === "ios" ? "padding" : undefined}
                 keyboardVerticalOffset={Platform.OS === "ios" ? 82 : 0}
             >
                 <View style={styles.header}>
@@ -1952,6 +2206,21 @@ export default function AssistantScreen() {
                             <Text style={styles.confirmationTaskTitle}>
                                 {pendingTask.title}
                             </Text>
+                            {isValidPhotoAttachment(pendingTask.image) && (
+                                <View style={styles.confirmationPhotoContainer}>
+                                    <Image
+                                        source={{ uri: pendingTask.image }}
+                                        style={styles.confirmationPhoto}
+                                        contentFit="contain"
+                                    />
+
+                                    <Text style={styles.photoCaption}>
+                                        {voiceLanguage === "fil-PH"
+                                            ? "May kalakip na larawan"
+                                            : "Photo attached"}
+                                    </Text>
+                                </View>
+                            )}
 
                             <Text style={styles.confirmationDetail}>
                                 Date: {pendingTask.dueDate || "Not set"}
@@ -2170,134 +2439,505 @@ export default function AssistantScreen() {
                         </View>
                     </View>
                 )}
+
                 <View style={styles.inputSection}>
 
-                    <View style={styles.languageRow}>
-                        <Ionicons
-                            name="language-outline"
-                            size={19}
-                            color={colors.primary}
-                        />
+                    {/* PHOTO PREVIEW */}
+                    {attachedPhoto && (
+                        <View style={styles.attachedPhotoContainer}>
+                            <Image
+                                source={{ uri: attachedPhoto }}
+                                style={styles.attachedPhotoThumbnail}
+                                contentFit="cover"
+                            />
 
-                        {[
-                            { label: "English", value: "en-US" },
-                            { label: "Tagalog / Taglish", value: "fil-PH" },
-                        ].map((language) => {
-                            const selected =
-                                voiceLanguage === language.value;
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.attachedPhotoTitle}>
+                                    {voiceLanguage === "fil-PH"
+                                        ? "Larawan na kalakip"
+                                        : "Photo attached"}
+                                </Text>
 
-                            return (
+                                <Text style={styles.photoCaption}>
+                                    {voiceLanguage === "fil-PH"
+                                        ? "Sabihin o i-type ang reminder."
+                                        : "Speak or type your reminder."}
+                                </Text>
+                            </View>
+
+                            <TouchableOpacity
+                                disabled={photoLoading || isTyping}
+                                onPress={handleRemoveAssistantPhoto}
+                                accessibilityLabel="Remove attached photo"
+                            >
+                                <Ionicons
+                                    name="close-circle"
+                                    size={24}
+                                    color={colors.secondaryText}
+                                />
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
+                    {/* MESSENGER-STYLE ANIMATED COMPOSER */}
+                    <View style={styles.messengerComposer}>
+
+                        {/* COLLAPSIBLE ACTION BUTTONS */}
+                        <Animated.View
+                            pointerEvents={
+                                composerCollapsed ? "none" : "auto"
+                            }
+                            accessibilityElementsHidden={composerCollapsed}
+                            importantForAccessibility={
+                                composerCollapsed
+                                    ? "no-hide-descendants"
+                                    : "auto"
+                            }
+                            style={[
+                                styles.composerToolsClip,
+                                {
+                                    width: composerToolsWidth,
+                                },
+                            ]}
+                        >
+                            <Animated.View
+                                style={[
+                                    styles.composerToolsRow,
+                                    {
+                                        opacity: composerToolsOpacity,
+                                        transform: [
+                                            {
+                                                translateX:
+                                                    composerToolsTranslate,
+                                            },
+                                        ],
+                                    },
+                                ]}
+                            >
+
+                                {/* LANGUAGE */}
                                 <TouchableOpacity
-                                    key={language.value}
-                                    disabled={isListening || isTyping}
+                                    style={styles.composerIconButton}
+                                    activeOpacity={0.7}
+                                    disabled={
+                                        isTyping ||
+                                        isListening ||
+                                        photoLoading
+                                    }
+                                    accessibilityLabel={
+                                        voiceLanguage === "fil-PH"
+                                            ? "Language: Tagalog or Taglish"
+                                            : "Language: English"
+                                    }
                                     onPress={() => {
                                         if (
                                             voiceBusyRef.current ||
-                                            voiceActiveRef.current
+                                            voiceActiveRef.current ||
+                                            photoBusyRef.current
                                         ) {
                                             return;
                                         }
 
-                                        setVoiceLanguage(language.value);
+                                        Keyboard.dismiss();
+
+                                        Alert.alert(
+                                            "Voice language",
+                                            "Select your preferred language.",
+                                            [
+                                                {
+                                                    text:
+                                                        voiceLanguage === "en-US"
+                                                            ? "✓ English"
+                                                            : "English",
+                                                    onPress: () =>
+                                                        setVoiceLanguage("en-US"),
+                                                },
+                                                {
+                                                    text:
+                                                        voiceLanguage === "fil-PH"
+                                                            ? "✓ Tagalog / Taglish"
+                                                            : "Tagalog / Taglish",
+                                                    onPress: () =>
+                                                        setVoiceLanguage("fil-PH"),
+                                                },
+                                                {
+                                                    text: "Cancel",
+                                                    style: "cancel",
+                                                },
+                                            ]
+                                        );
                                     }}
-                                    style={[
-                                        styles.languageButton,
-                                        selected &&
-                                        styles.languageButtonSelected,
-                                    ]}
                                 >
-                                    <Text
-                                        style={[
-                                            styles.languageButtonText,
-                                            selected &&
-                                            styles.languageButtonTextSelected,
-                                        ]}
-                                    >
-                                        {language.label}
+                                    <Ionicons
+                                        name="language-outline"
+                                        size={23}
+                                        color={colors.primary}
+                                    />
+
+                                    <Text style={styles.composerLanguageCode}>
+                                        {voiceLanguage === "fil-PH"
+                                            ? "FIL"
+                                            : "EN"}
                                     </Text>
                                 </TouchableOpacity>
-                            );
-                        })}
-                    </View>
 
-                    <View style={styles.inputContainer}>
-                        <TouchableOpacity
+                                {/* CAMERA */}
+                                <TouchableOpacity
+                                    style={styles.composerIconButton}
+                                    activeOpacity={0.7}
+                                    disabled={
+                                        photoLoading ||
+                                        isTyping ||
+                                        isListening
+                                    }
+                                    accessibilityLabel="Take a photo"
+                                    onPress={() =>
+                                        handlePickAssistantPhoto("camera")
+                                    }
+                                >
+                                    <Ionicons
+                                        name="camera"
+                                        size={24}
+                                        color={colors.primary}
+                                    />
+                                </TouchableOpacity>
+
+                                {/* GALLERY */}
+                                <TouchableOpacity
+                                    style={styles.composerIconButton}
+                                    activeOpacity={0.7}
+                                    disabled={
+                                        photoLoading ||
+                                        isTyping ||
+                                        isListening
+                                    }
+                                    accessibilityLabel="Choose a photo"
+                                    onPress={() =>
+                                        handlePickAssistantPhoto("gallery")
+                                    }
+                                >
+                                    {photoLoading ? (
+                                        <ActivityIndicator
+                                            size="small"
+                                            color={colors.primary}
+                                        />
+                                    ) : (
+                                        <Ionicons
+                                            name="image"
+                                            size={23}
+                                            color={colors.primary}
+                                        />
+                                    )}
+                                </TouchableOpacity>
+
+                                {/* MICROPHONE */}
+                                <TouchableOpacity
+                                    style={[
+                                        styles.composerIconButton,
+                                        isListening &&
+                                        styles.composerMicActive,
+                                    ]}
+                                    activeOpacity={0.7}
+                                    disabled={photoLoading || isTyping}
+                                    accessibilityLabel={
+                                        isListening
+                                            ? "Stop voice recognition"
+                                            : "Start voice recognition"
+                                    }
+                                    onPress={() => {
+                                        if (photoBusyRef.current) return;
+
+                                        toggleVoiceRecognition();
+                                    }}
+                                >
+                                    <Ionicons
+                                        name={
+                                            isListening
+                                                ? "stop-circle"
+                                                : "mic"
+                                        }
+                                        size={24}
+                                        color={
+                                            isListening
+                                                ? colors.onPrimary || "#FFFFFF"
+                                                : colors.primary
+                                        }
+                                    />
+                                </TouchableOpacity>
+
+                            </Animated.View>
+                        </Animated.View>
+
+                        {/* EXPAND CHEVRON */}
+                        <Animated.View
+                            pointerEvents={
+                                composerCollapsed ? "auto" : "none"
+                            }
+                            accessibilityElementsHidden={!composerCollapsed}
+                            importantForAccessibility={
+                                composerCollapsed
+                                    ? "auto"
+                                    : "no-hide-descendants"
+                            }
                             style={[
-                                styles.voiceButton,
-                                isListening && styles.voiceButtonListening,
+                                styles.composerChevronClip,
+                                {
+                                    width: composerChevronWidth,
+                                    opacity: composerChevronOpacity,
+                                },
                             ]}
-                            activeOpacity={0.75}
-                            onPress={toggleVoiceRecognition}
                         >
-                            <Ionicons
-                                name={
-                                    isListening
-                                        ? "stop-circle"
-                                        : "mic-outline"
+                            <TouchableOpacity
+                                style={styles.composerChevronButton}
+                                activeOpacity={0.7}
+                                accessibilityLabel="Show message tools"
+                                onPress={expandComposer}
+                            >
+                                <Ionicons
+                                    name="chevron-forward"
+                                    size={27}
+                                    color={colors.primary}
+                                />
+                            </TouchableOpacity>
+                        </Animated.View>
+
+                        {/* EXPANDING MESSAGE INPUT */}
+                        <View style={styles.composerInputWrapper}>
+                            <TextInput
+                                value={input}
+                                onChangeText={setInput}
+                                onFocus={() => {
+                                    if (
+                                        !isListening &&
+                                        !voiceBusyRef.current &&
+                                        !voiceActiveRef.current
+                                    ) {
+                                        collapseComposer();
+                                    }
+                                }}
+                                onPressIn={() => {
+                                    if (
+                                        !isListening &&
+                                        !voiceBusyRef.current &&
+                                        !voiceActiveRef.current
+                                    ) {
+                                        collapseComposer();
+                                    }
+                                }}
+                                placeholder={
+                                    voiceLanguage === "fil-PH"
+                                        ? "Magtanong..."
+                                        : "Aa"
                                 }
-                                size={22}
-                                color={
-                                    isListening
-                                        ? "#FFFFFF"
-                                        : colors.primary
+                                placeholderTextColor={
+                                    colors.secondaryText
                                 }
+                                style={styles.composerTextInput}
+                                multiline
+                                maxLength={500}
+                                returnKeyType="send"
+                                submitBehavior="submit"
+                                onSubmitEditing={() => sendMessage()}
+                                accessibilityLabel="Message"
                             />
-                        </TouchableOpacity>
+                        </View>
 
-                        <TextInput
-                            value={input}
-                            onChangeText={setInput}
-                            placeholder={
-                                voiceLanguage === "fil-PH"
-                                    ? "Magtanong sa TaskPilot AI..."
-                                    : "Ask TaskPilot AI..."
-                            }
-                            placeholderTextColor={
-                                colors.secondaryText
-                            }
-                            style={styles.input}
-                            multiline
-                            maxLength={500}
-                            returnKeyType="send"
-                            blurOnSubmit={false}
-                            onSubmitEditing={() =>
-                                sendMessage()
-                            }
-                        />
-
+                        {/* SEND BUTTON */}
                         <TouchableOpacity
                             style={[
-                                styles.sendButton,
-                                (!input.trim() ||
-                                    isTyping) &&
-                                styles.sendButtonDisabled,
+                                styles.composerSendButton,
+                                (
+                                    !input.trim() ||
+                                    isTyping ||
+                                    photoLoading ||
+                                    isListening
+                                ) && styles.composerSendDisabled,
                             ]}
-                            activeOpacity={0.8}
+                            activeOpacity={0.7}
                             disabled={
-                                !input.trim() || isTyping
+                                !input.trim() ||
+                                isTyping ||
+                                photoLoading ||
+                                isListening
                             }
+                            accessibilityLabel="Send message"
                             onPress={() => sendMessage()}
                         >
                             <Ionicons
-                                name="arrow-up"
-                                size={21}
-                                color="#FFFFFF"
+                                name="send"
+                                size={24}
+                                color={colors.primary}
                             />
                         </TouchableOpacity>
+
                     </View>
 
-                    <Text style={styles.disclaimer}>
-                        TaskPilot AI may make mistakes. Review
-                        important task details.
-                    </Text>
                 </View>
 
-            </KeyboardAvoidingView>
-        </SafeAreaView>
+                    </KeyboardAvoidingView>
+        </SafeAreaView >
     );
 }
 
 const make_styles = (colors) => StyleSheet.create({
+    composerToolsClip: {
+        height: 44,
+        overflow: "hidden",
+        flexShrink: 0,
+    },
+
+    composerToolsRow: {
+        width: 142,
+        height: 44,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 2,
+    },
+
+    composerChevronClip: {
+        height: 44,
+        overflow: "hidden",
+        flexShrink: 0,
+    },
+
+    composerChevronButton: {
+        width: 34,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+
+    messengerComposer: {
+        flexDirection: "row",
+        alignItems: "flex-end",
+        gap: 2,
+        minHeight: 44,
+        flexShrink: 0,
+    },
+
+    composerIconButton: {
+        width: 34,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: 18,
+    },
+
+    composerLanguageCode: {
+        fontSize: 8,
+        fontWeight: "800",
+        color: colors.primary,
+        marginTop: -2,
+    },
+
+    composerMicActive: {
+        backgroundColor: colors.primary,
+    },
+
+    composerInputWrapper: {
+        flex: 1,
+        minWidth: 0,
+        minHeight: 42,
+        borderRadius: 24,
+        backgroundColor: colors.surface,
+        borderWidth: 1,
+        borderColor: colors.border,
+        justifyContent: "center",
+    },
+
+    composerTextInput: {
+        minHeight: 40,
+        maxHeight: 100,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        fontSize: 14,
+        color: colors.text,
+        textAlignVertical: "center",
+    },
+
+    composerSendButton: {
+        width: 36,
+        height: 44,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+
+    composerSendDisabled: {
+        opacity: 0.35,
+    },
+
+    photoToolbar: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        marginBottom: 8,
+    },
+
+    photoActionButton: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 20,
+        backgroundColor: colors.surface,
+    },
+
+    photoActionText: {
+        fontSize: 12,
+        fontWeight: "600",
+        color: colors.primary,
+    },
+
+    attachedPhotoContainer: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        padding: 8,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface,
+        marginBottom: 8,
+    },
+
+    attachedPhotoThumbnail: {
+        width: 55,
+        height: 55,
+        borderRadius: 8,
+    },
+
+    attachedPhotoTitle: {
+        fontSize: 13,
+        fontWeight: "700",
+        color: colors.text,
+    },
+
+    photoCaption: {
+        fontSize: 11,
+        color: colors.secondaryText,
+        marginTop: 4,
+    },
+
+    chatPhoto: {
+        width: 200,
+        height: 140,
+        borderRadius: 10,
+        marginTop: 10,
+    },
+
+    confirmationPhotoContainer: {
+        marginVertical: 8,
+    },
+
+    confirmationPhoto: {
+        width: "100%",
+        height: 100,
+        borderRadius: 10,
+        backgroundColor: colors.background,
+    },
     languageRow: {
         flexDirection: "row",
         alignItems: "center",
@@ -2624,10 +3264,10 @@ const make_styles = (colors) => StyleSheet.create({
     },
 
     inputSection: {
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: 12,
-
+        flexShrink: 0,
+        paddingHorizontal: 8,
+        paddingTop: 6,
+        paddingBottom: 6,
         backgroundColor: colors.background,
         borderTopWidth: 1,
         borderTopColor: colors.border,

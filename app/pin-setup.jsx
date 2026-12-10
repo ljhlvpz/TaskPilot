@@ -18,7 +18,7 @@ import PinKeypad from "../components/PinKeypad";
 
 export default function PinSetupScreen() {
   const { user } = useAuth();
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
 
   const [step, setStep] = useState("create");
   const [busy, setBusy] = useState(false);
@@ -117,7 +117,7 @@ export default function PinSetupScreen() {
         <Ionicons
           name="arrow-back"
           size={24}
-          color={isDark ? colors.text : "#1B3A1A"}
+          color={colors.primary}
         />
       </Pressable>
 

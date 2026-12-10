@@ -18,6 +18,7 @@ import {
 } from "expo-router";
 
 import { useAuth } from "../hooks/useAuth";
+import { useAppTheme } from "../contexts/ThemeContext";
 import PinKeypad from "../components/PinKeypad";
 
 import {
@@ -32,6 +33,10 @@ export default function PinManage() {
     const { action } = useLocalSearchParams();
     const { user } = useAuth();
 
+    const { colors, isDark } = useAppTheme();
+
+    const styles = makeStyles(colors, isDark);
+
     const mode =
         action === "remove"
             ? "remove"
@@ -44,6 +49,7 @@ export default function PinManage() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [lockedOut, setLockedOut] = useState(false);
+
     const attempts = useRef(0);
 
     const title =
@@ -59,6 +65,10 @@ export default function PinManage() {
             : step === "new"
                 ? "Choose a new 4-digit PIN."
                 : "Enter your new PIN again.";
+
+    // =============================================
+    // PIN MANAGEMENT
+    // =============================================
 
     async function handleComplete(pin) {
         if (!user?.uid || busy || lockedOut) return;
@@ -78,6 +88,7 @@ export default function PinManage() {
 
                     if (attempts.current >= 5) {
                         setLockedOut(true);
+
                         setError(
                             "Too many incorrect attempts. Please try again later."
                         );
@@ -131,6 +142,7 @@ export default function PinManage() {
                             {
                                 text: "Remove",
                                 style: "destructive",
+
                                 onPress: async () => {
                                     try {
                                         setBusy(true);
@@ -189,9 +201,11 @@ export default function PinManage() {
                 if (pin !== newPin) {
                     setNewPin("");
                     setStep("new");
+
                     setError(
                         "PINs did not match. Please try again."
                     );
+
                     return;
                 }
 
@@ -227,6 +241,7 @@ export default function PinManage() {
             style={styles.screen}
             edges={["top", "bottom"]}
         >
+
             {/* BACK BUTTON */}
             <TouchableOpacity
                 style={styles.backButton}
@@ -238,7 +253,7 @@ export default function PinManage() {
                 <Ionicons
                     name="arrow-back"
                     size={24}
-                    color="#1B3A1A"
+                    color={colors.primary}
                 />
             </TouchableOpacity>
 
@@ -268,7 +283,7 @@ export default function PinManage() {
 
                 {busy && (
                     <ActivityIndicator
-                        color="#456B4A"
+                        color={colors.primary}
                         style={{ marginTop: 16 }}
                     />
                 )}
@@ -277,55 +292,55 @@ export default function PinManage() {
     );
 }
 
-const styles = StyleSheet.create({
-    screen: {
-        flex: 1,
-        backgroundColor: "#F0F0F0",
-        paddingHorizontal: 16,
-    },
+// =============================================
+// DYNAMIC THEME STYLES
+// =============================================
 
-    backButton: {
-        width: 42,
-        height: 42,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: "#A8CBA0",
-        backgroundColor: "#FFFFFF",
-        alignItems: "center",
-        justifyContent: "center",
-        marginTop: 12,
-    },
+const makeStyles = (colors, isDark) =>
+    StyleSheet.create({
+        screen: {
+            flex: 1,
+            backgroundColor: colors.background,
+            paddingHorizontal: 16,
+        },
 
-    content: {
-        flex: 1,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingBottom: 50,
-    },
+        backButton: {
+            width: 42,
+            height: 42,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: colors.border,
+            backgroundColor: colors.surface,
+            alignItems: "center",
+            justifyContent: "center",
+            marginTop: 12,
+        },
 
-    lockIcon: {
-        fontSize: 48,
-        marginBottom: 16,
-    },
+        content: {
+            flex: 1,
+            alignItems: "center",
+            justifyContent: "center",
+            paddingBottom: 50,
+        },
 
-    title: {
-        fontSize: 25,
-        fontWeight: "800",
-        color: "#1B3A1A",
-        textAlign: "center",
-    },
+        title: {
+            fontSize: 25,
+            fontWeight: "800",
+            color: colors.text,
+            textAlign: "center",
+        },
 
-    subtitle: {
-        fontSize: 14,
-        color: "#647067",
-        textAlign: "center",
-        marginTop: 10,
-        marginBottom: 28,
-    },
+        subtitle: {
+            fontSize: 14,
+            color: colors.secondaryText,
+            textAlign: "center",
+            marginTop: 10,
+            marginBottom: 28,
+        },
 
-    error: {
-        color: "#B42318",
-        marginTop: 18,
-        textAlign: "center",
-    },
-});
+        error: {
+            color: isDark ? "#FF8C85" : "#B42318",
+            marginTop: 18,
+            textAlign: "center",
+        },
+    });
