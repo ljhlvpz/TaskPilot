@@ -8,7 +8,12 @@ admin.initializeApp({
   credential: admin.credential.applicationDefault(),
   projectId: process.env.FIREBASE_PROJECT_ID,
 });
-
+app.get("/health", (req, res) => {
+  res.status(200).json({
+    status: "ok",
+    service: "TaskPilot AI Backend",
+  });
+});
 const usage = new Map();
 app.post("/ai/chat", async (req, res) => {
   try {
